@@ -318,6 +318,93 @@ if os.path.exists('data/onlinebrackets_raw.json.gz'):
         ts = to_ts(int(mm.group(1)), int(mm.group(2)), int(mm.group(3))) if mm else 0
         d['matches'].append([OB_T + tid, OB_M + mid, str(OB_P + a), str(OB_P + b), str(sa), str(sb), race or 0, ts, where, ''])
 
+def ph(t):
+    t = unicodedata.normalize('NFKD', t.lower()); t = ''.join(c for c in t if not unicodedata.combining(c))
+    t = t.translate(str.maketrans('аеосрхуі', 'aeocpxyi'))
+    t = re.sub(r'[^a-z]', '', t)
+    for a, b in [('sch', 's'), ('sh', 's'), ('ch', 'c'), ('zh', 'z'), ('kh', 'h'), ('ts', 'c'), ('y', 'i'), ('j', 'i'), ('w', 'v'), ('ph', 'f')]:
+        t = t.replace(a, b)
+    t = re.sub(r'(.)\1', r'\1', t)
+    return re.sub(r'(s|is|us|a|e|ie|ijs|ij|i)$', '', t)
+
+# ---------- DigitalPool (digitalpool.com, mostly US, UK, Australia), collected in pool-data (added 29 Nov 2026) ----------
+# Only matches with a German player count (FAR_GER_ONLY). Singles of 8, 9, 10-ball with even races only (different races =
+# handicap); skipped: test events, team/doubles/chip events, 14.1, one pocket, bank pool, heyball, byes, forfeits, unfinished
+# matches, and matches already read from another site (same two players, same score, within 4 days). Players join German
+# profiles through the usual same-name-and-country merge; unflagged names from the search list get their country from it.
+DP_T, DP_P, DP_M = 7_500_000_000, 8_500_000_000, 7_500_000_000_000
+DP_GAME = {'EIGHT_BALL': '8-ball', 'NINE_BALL': '9-ball', 'TEN_BALL': '10-ball'}
+DP_TEST = re.compile(r'\btest|tester|fddf|newest one|grgrg|^how$|sun346|bracket \d+$|temp$|gi\u1ea3i 128|mosconi cup|thirty thirsday', re.I)
+DP_FULL = {'germany': 'GER', 'deutschland': 'GER', 'united states': 'USA', 'usa': 'USA', 'austria': 'AUT', 'netherlands': 'NED',
+           'poland': 'POL', 'spain': 'ESP', 'finland': 'FIN', 'estonia': 'EST', 'lithuania': 'LIT', 'latvia': 'LAT', 'philippines': 'PHI'}
+if os.path.exists('data/digitalpool_raw.json.gz'):
+    dp = json.load(gzip.open('data/digitalpool_raw.json.gz', 'rt', encoding='utf-8'))
+    try: _ds = json.load(open('data/digitalpool_search.json', encoding='utf-8'))['names']
+    except Exception: _ds = []
+    def _nk(n):
+        n = unicodedata.normalize('NFKD', (n or '').lower()); n = ''.join(c for c in n if not unicodedata.combining(c))
+        return ' '.join(sorted(re.sub(r'[^a-z ]', ' ', n.replace('ß', 'ss')).split()))
+    DP_SEARCH_CC = {_nk(x[0]): x[3] for x in _ds if len(x) >= 4}
+    # The Germany flag on DigitalPool is often wrong (local US bars where half the field shows Germany), so it counts only
+    # when the name is on the German search list, the event is in Germany, or the name matches an existing German profile.
+    DP_GER_KEYS = {tuple(sorted([ph(s(v[0])), ph(s(v[1]))])) for v in P.values() if v and v[2] == 'GER' and s(v[0]) and s(v[1])}
+    # misspelled names of German players on DigitalPool (checked 29 Nov 2026)
+    DP_ALIAS = {'Yuma Dormer': 'Yuma Dörner', 'Yuma Dorma': 'Yuma Dörner', 'Peter Moosrugger': 'Peter Moosbrugger',
+                'Throsten Hohmann': 'Thorsten Hohmann', 'Thorsten Hohman': 'Thorsten Hohmann'}
+    def _dp_cc(n, f, vc=''):
+        n = DP_ALIAS.get((n or '').strip(), n)
+        f = (f or '').strip(); c = DP_FULL.get(f.lower()) or (cc_any(f) if f else '')
+        if c in ('', '?') or len(c) != 3: c = DP_SEARCH_CC.get(_nk(n), '?')
+        if c == 'GER' and DP_SEARCH_CC.get(_nk(n)) not in ('GER', 'DE') and (vc or '').upper() not in ('DE', 'GER', 'GERMANY'):
+            w = (n or '').split()
+            if len(w) < 2 or tuple(sorted([ph(w[-1]), ph(' '.join(w[:-1]))])) not in DP_GER_KEYS: c = '?'
+        return c
+    def _pn(i): v = P.get(i); return _nk(f"{v[1]} {v[0]}") if v else ''
+    _seen = {}
+    for m in d['matches']:
+        if str(m[4]).isdigit() and str(m[5]).isdigit():
+            _seen.setdefault((frozenset((_pn(m[2]), _pn(m[3]))), tuple(sorted((int(m[4]), int(m[5]))))), []).append(m[7])
+    DP_IDS = {}
+    def dp_player(n, f, vc=''):
+        n = re.sub(r'\s+', ' ', n).strip(); n = DP_ALIAS.get(n, n)
+        if n.isupper() or n.islower(): n = n.title()
+        # id from the name, so it stays the same when new DigitalPool data comes in (merge decisions and page links use it)
+        pid = DP_IDS.setdefault(_nk(n), str(DP_P + int(hashlib.md5(_nk(n).encode()).hexdigest()[:12], 16) % 99_000_000))
+        if pid not in P: w = n.split(); P[pid] = [w[-1], ' '.join(w[:-1]), _dp_cc(n, f, vc), '', None, 'm']
+        return pid
+    by_t = {}
+    for mid, m in dp['matches'].items(): by_t.setdefault(str(m[0]), []).append((int(mid), m))
+    dp_n = dp_dup = 0
+    for tk, ms in by_t.items():
+        t = dp['tournaments'].get(tk)
+        if not t: continue
+        name, start, gtype, ttype, vname, vcc, is_test, hc = t[:8]; slug = t[8] if len(t) > 8 else ''
+        if is_test or DP_TEST.search((name or '').strip()) or gtype not in DP_GAME or ttype == 'chip' or not start: continue
+        if re.search(r'scotch|doubles|team|world cup of pool|heyball|chinese 8|skins|bracket fix', name or '', re.I): continue
+        if not any(_dp_cc(m[3], m[4], vcc) == 'GER' or _dp_cc(m[8], m[9], vcc) == 'GER' for _, m in ms): continue
+        sd = datetime.date.fromisoformat(start); tid = DP_T + int(tk); added = False
+        for mid, m in sorted(ms):
+            _, rnd, no, n1, f1, s1, r1, x1, n2, f2, s2, r2, x2, bye, st, when = m
+            if bye or st != 'COMPLETED' or x1 or x2 or s1 is None or s2 is None or not n1 or not n2: continue
+            if re.search(r'\bbye\b|/|&|\d', n1 + ' ' + n2, re.I) or len(n1.split()) < 2 or len(n2.split()) < 2: continue
+            if (r1 or 0) != (r2 or 0) or max(s1, s2) <= 0: continue
+            race = r1 or 0
+            if race and max(s1, s2) != race: continue
+            if 'GER' not in (_dp_cc(n1, f1, vcc), _dp_cc(n2, f2, vcc)): continue
+            md = datetime.date.fromisoformat(when) if when else sd
+            ts_ = to_ts(md.year, md.month, md.day)
+            a, b = dp_player(n1, f1, vcc), dp_player(n2, f2, vcc)
+            k = (frozenset((_pn(a), _pn(b))), tuple(sorted((int(s1), int(s2)))))
+            if any(abs(ts_ - x) <= 4 * 86400 for x in _seen.get(k, [])): dp_dup += 1; continue
+            _seen.setdefault(k, []).append(ts_)
+            if not added:
+                d['tournaments'].append([tid, (name or '').strip(), sd.strftime('%d.%m.%y'), ' · '.join(x for x in (vname, vcc) if x), DP_GAME[gtype], 'DigitalPool', 0, {}])
+                SOURCE[tid] = 'digitalpool'; FAR_GER_ONLY.add(tid)
+                EXT_URL[tid] = f"https://digitalpool.com/tournaments/{slug}" if slug else "https://digitalpool.com/tournaments"; added = True
+            d['matches'].append([tid, DP_M + mid, a, b, str(s1), str(s2), race, ts_, f"round {rnd}", ''])
+            dp_n += 1
+    print(f'DigitalPool: {dp_n} matches with a German player added, {dp_dup} already read from another site')
+
 # ---------- profile merges and fixes (Germany: none yet; add confirmed ones here) ----------
 MANUAL_MERGES = []
 EXCLUDE_PLAYERS = set()     # rated in the background, not shown
@@ -334,14 +421,6 @@ NOT_SAME |= {frozenset(x[:2]) for x in MD.get('not_same', [])}
 NOT_A_PLAYER = re.compile(r'walk\s*-?over|freilos|dummy|\bbye\b|spielfrei|kampflos|nicht\s+angetreten|platzhalter|\bnobody\b|nomen\s+nescio|\bunbekannt\b|wolny\s*los|vara\s*pelaaja|\bover\b.*\bwalk\b|^\S+\s+\d+$', re.I)
 PAIR_ENTRY = re.compile(r'\s(und|&|\+)\s', re.I)
 
-def ph(t):
-    t = unicodedata.normalize('NFKD', t.lower()); t = ''.join(c for c in t if not unicodedata.combining(c))
-    t = t.translate(str.maketrans('аеосрхуі', 'aeocpxyi'))
-    t = re.sub(r'[^a-z]', '', t)
-    for a, b in [('sch', 's'), ('sh', 's'), ('ch', 'c'), ('zh', 'z'), ('kh', 'h'), ('ts', 'c'), ('y', 'i'), ('j', 'i'), ('w', 'v'), ('ph', 'f')]:
-        t = t.replace(a, b)
-    t = re.sub(r'(.)\1', r'\1', t)
-    return re.sub(r'(s|is|us|a|e|ie|ijs|ij|i)$', '', t)
 
 def is_person(v):
     return (v and v[5] in ('m', 'f') and s(v[0]) and s(v[1]) and 'izloze' not in (s(v[0]) + s(v[1])).lower()
@@ -848,7 +927,7 @@ for k in sorted(used, key=int):
     db.execute('INSERT INTO players VALUES(?,?,?,?,?,?,?,?,?,NULL,?)', (int(k), first, last, v[2], city, birth, v[5], ts_id, cs_id, int(k in SHOWN)))
 for k, v in P.items():
     if is_person(v) and C(k) in used:
-        db.execute('INSERT INTO player_profiles VALUES(?,?,?,?)', ('cuescore' if k in CSIDS else 'tournamentapp' if TA_P <= int(k) < 9_000_000_000 else 'epbf' if EP_P <= int(k) < TA_T else 'wnt' if WN_P <= int(k) < EP_T else 'nuliga' if BB_P <= int(k) < WN_T else 'veveto' if HV_P <= int(k) < BB_T else 'scoretrek' if ST_P <= int(k) < ST_P + 1_000_000_000 else 'other', k, int(C(k)), f'{s(v[1])} {s(v[0])}'))
+        db.execute('INSERT INTO player_profiles VALUES(?,?,?,?)', ('cuescore' if k in CSIDS else 'digitalpool' if DP_P <= int(k) < DP_P + 100_000_000 else 'tournamentapp' if TA_P <= int(k) < 9_000_000_000 else 'epbf' if EP_P <= int(k) < TA_T else 'wnt' if WN_P <= int(k) < EP_T else 'nuliga' if BB_P <= int(k) < WN_T else 'veveto' if HV_P <= int(k) < BB_T else 'scoretrek' if ST_P <= int(k) < ST_P + 1_000_000_000 else 'other', k, int(C(k)), f'{s(v[1])} {s(v[0])}'))
 for t in T.values():
     src = SOURCE.get(t['id'], 'tournamentservice')
     url = f"https://cuescore.com/tournament/x/{t['id']}" if src == 'cuescore' else EXT_URL.get(t['id']) or f"https://www.tournamentapp.de/kalender-details.php?tID={t['id'] - TA_T}"

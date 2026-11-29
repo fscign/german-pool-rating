@@ -2,6 +2,12 @@
 "note": "Player merge decisions by Aleksandrs (merge check 7 Nov, recheck 17 Nov 2026). merge: same person. not_same: different people. split: profile wrongly merged automatically, keep it apart from that player. keep_together: the remaining profiles of a player after a split stay one player. Chain conflicts resolved by Aleksandrs 17 Nov 2026. remapped: a player id whose own profile was split off is replaced in merge/not_same by the profile that stays with the player.",
 "merge": [
 [
+"5500000007",
+"8541962973",
+"Thorsten Hohmann",
+"Thorsten Hohmann (DigitalPool, flag Germany)"
+],
+[
 "8000100558",
 "3712999",
 "Andre Schützenhofer",
