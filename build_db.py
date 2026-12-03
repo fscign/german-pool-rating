@@ -380,6 +380,11 @@ if os.path.exists('data/digitalpool_raw.json.gz'):
         if not t: continue
         name, start, gtype, ttype, vname, vcc, is_test, hc = t[:8]; slug = t[8] if len(t) > 8 else ''
         if is_test or DP_TEST.search((name or '').strip()) or gtype not in DP_GAME or ttype == 'chip' or not start: continue
+        # handicap events (Aleksandrs 3 Dec 2026, Nova Weekly Series week 27): the Fargo medium or mild column handicap is set, or
+        # the two players of a match play to different races in at least a quarter of the matches (one odd match in a big open is kept)
+        _done = [m for _, m in ms if not m[13] and m[14] == 'COMPLETED']
+        _uneq = sum((m[6] or 0) != (m[11] or 0) for m in _done)
+        if hc in ('fargo_medium_column', 'fargo_mild_column') or (_uneq and _uneq * 4 >= len(_done)): continue
         if re.search(r'scotch|doubles|team|world cup of pool|heyball|chinese 8|skins|bracket fix', name or '', re.I): continue
         if not any(_dp_cc(m[3], m[4], vcc) == 'GER' or _dp_cc(m[8], m[9], vcc) == 'GER' for _, m in ms): continue
         sd = datetime.date.fromisoformat(start); tid = DP_T + int(tk); added = False
